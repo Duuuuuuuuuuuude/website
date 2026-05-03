@@ -338,14 +338,14 @@ export default function ScrabbleSolver() {
         <div className="flex items-center justify-center mt-8">
           <div
             id="scrabble-board"
-            className="grid gap-[2px] rounded-lg p-[3px]"
+            className="grid gap-[2px] rounded-lg p-[2px]"
             style={{
               gridTemplateColumns: "30px repeat(15, 1fr)",
               gridTemplateRows: "30px repeat(15, 1fr)",
               background: "#f4f4f4",
               border: "3px solid #e0e0e0",
-              width: "min(70vh, 75vw, 680px)",
-              height: "min(70vh, 75vw, 680px)",
+              width: "min(100vh, 100vw, 750px)",
+              height: "min(100vh, 100vw, 750px)",
               boxShadow: "10px 10px 10px rgba(0,0,0,0.12)",
             }}
           >
@@ -381,17 +381,17 @@ export default function ScrabbleSolver() {
                     >
                       {tile ? (
                         <div
-                          className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-[16px] font-extrabold z-[1]"
+                          className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-2xl font-extrabold z-[1]"
                           style={{
                             background: tile.isBlank ? "rgb(255, 255, 255)" : (LETTER_COLORS[tile.letter] || "#999"),
                             color: tile.isBlank ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
                             textShadow: "0 1px 2px rgba(0,0,0,0.18)",
-                            boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.10)",
+                            // boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.10)",
                             border: playerBorder,
                           }}
                         >
                           {tile.letter}
-                          <span className="absolute bottom-[1px] right-[3px] text-[10px] font-bold">
+                          <span className="absolute bottom-[1px] right-[3px] text-[12px] font-bold">
                             {tile.points}
                           </span>
                           <span
@@ -426,7 +426,7 @@ export default function ScrabbleSolver() {
                     className="w-[52px] h-[60px] flex items-center justify-center rounded-[7px] relative border-2 border-transparent"
                     style={{
                       background: letter === " " ? "rgb(255, 255, 255)" : LETTER_COLORS[letter] || "#999",
-                      boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.10)",
+                      // boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.10)",
                       color: letter === " " ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
                     }}
                   >
@@ -436,7 +436,7 @@ export default function ScrabbleSolver() {
                     >
                       {letter}
                     </span>
-                    <span className="absolute bottom-1 right-1.5 text-[10px] font-bold">
+                    <span className="absolute bottom-1 right-1.5 text-[12px] font-bold">
                       {POINTS_MAP[letter] ?? 0}
                     </span>
                   </div>
@@ -459,13 +459,13 @@ export default function ScrabbleSolver() {
           background: "#f4f4f4",
           border: "3px solid #e0e0e0",
           boxShadow: "10px 10px 10px rgba(0,0,0,0.12)",
-          height: "min(70vh, 75vw, 680px)",
+          height: "min(100vh, 100vw, 750px)",
         }}
       >
 
         <div className="flex justify-between items-end pb-6 border-b-[3px] border-[#e0e0e0]">
           <div className="flex flex-col">
-            <span className="text-[10px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">Human</span>
+            <span className="text-[12px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">Human</span>
             <span className="text-4xl font-light text-gray-900 leading-none">{humanScore}</span>
             <span className="text-[10px] text-gray-400 mt-1.5">{humanTiles.length} tiles</span>
           </div>
@@ -474,7 +474,7 @@ export default function ScrabbleSolver() {
             {verifying && <span className="absolute -top-5 text-[9px] uppercase tracking-wider text-amber-500 font-semibold animate-pulse">Verifying…</span>}
             <div className="flex items-center gap-1.5 mb-3">
               <span className={`w-1.5 h-1.5 rounded-full ${currentTurn === "human" ? "bg-blue-500" : "bg-red-500"}`} />
-              <span className="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Turn {turnNumber}</span>
+              <span className="text-[11px] uppercase tracking-widest text-gray-500 font-bold">Turn {turnNumber}</span>
             </div>
             <button
               onClick={endTurn}
@@ -493,14 +493,14 @@ export default function ScrabbleSolver() {
           </div>
 
           <div className="flex flex-col text-right">
-            <span className="text-[10px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">AI</span>
+            <span className="text-[12px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">AI</span>
             <span className="text-4xl font-light text-gray-900 leading-none">{aiScore}</span>
             <span className="text-[10px] text-gray-400 mt-1.5">{aiTiles.length} tiles</span>
           </div>
         </div>
 
         <div className="flex flex-col flex-1 min-h-[100px] overflow-hidden">
-          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-4">History</span>
+          <span className="text-[12px] font-bold text-gray-500 uppercase tracking-widest mb-4">History</span>
           <div className="flex-1 overflow-y-auto pr-2 space-y-4">
             {moves.length === 0 ? (
               <div className="text-xs text-gray-400 font-light">No moves yet.</div>
@@ -531,11 +531,11 @@ export default function ScrabbleSolver() {
         </div>
 
         <div className="flex flex-col pb-2">
-          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-3">Board Tiles</span>
+          <span className="text-[12px] font-bold text-gray-500 uppercase tracking-widest mb-3">Board Tiles</span>
           <div className="flex flex-col gap-4 max-h-[150px] overflow-y-auto pr-2">
             {humanTiles.length > 0 && (
               <div>
-                <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Human</span>
+                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Human</span>
                 <div className="flex flex-wrap gap-1">
                   {humanTiles.map((t, i) => (
                     <span key={i} className="text-[10px] font-medium text-gray-600 bg-white px-1.5 py-0.5 rounded-[4px] border border-blue-200 shadow-sm hover:border-blue-400 transition-colors cursor-default" title={t.pos}>
@@ -547,7 +547,7 @@ export default function ScrabbleSolver() {
             )}
             {aiTiles.length > 0 && (
               <div>
-                <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">AI</span>
+                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">AI</span>
                 <div className="flex flex-wrap gap-1">
                   {aiTiles.map((t, i) => (
                     <span key={i} className="text-[10px] font-medium text-gray-600 bg-white px-1.5 py-0.5 rounded-[4px] border border-red-200 shadow-sm hover:border-red-400 transition-colors cursor-default" title={t.pos}>
