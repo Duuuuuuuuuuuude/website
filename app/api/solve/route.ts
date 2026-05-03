@@ -45,7 +45,6 @@ export async function POST(request: Request) {
       },
     });
 
-    console.log(body);
     const trie = await dictionaries.get(locale);
     const tiles = characters.map((character) => new Tile({ character, isBlank: character === BLANK }));
     const results = solveScrabble(trie, config, board, tiles);
