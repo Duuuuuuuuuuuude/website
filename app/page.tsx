@@ -381,7 +381,7 @@ export default function ScrabbleSolver() {
                     >
                       {tile ? (
                         <div
-                          className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-[14px] font-extrabold z-[1]"
+                          className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-[16px] font-extrabold z-[1]"
                           style={{
                             background: tile.isBlank ? "rgb(255, 255, 255)" : (LETTER_COLORS[tile.letter] || "#999"),
                             color: tile.isBlank ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
@@ -391,7 +391,7 @@ export default function ScrabbleSolver() {
                           }}
                         >
                           {tile.letter}
-                          <span className="absolute bottom-[1px] right-[3px] text-[7px] font-bold">
+                          <span className="absolute bottom-[1px] right-[3px] text-[10px] font-bold">
                             {tile.points}
                           </span>
                           <span
