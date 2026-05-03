@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 
 const LETTER_COLORS: Record<string, string> = {
   A: "#e8b830", E: "#e8b830",
@@ -20,6 +20,7 @@ const POINTS_MAP: Record<string, number> = {
 };
 
 type CellType = "" | "tw" | "dw" | "tl" | "dl" | "star";
+type Player = "human" | "ai";
 const ROW_LABELS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O"];
 
 function getCellType(r: number, c: number): CellType {
@@ -58,22 +59,86 @@ function getCellLabel(type: CellType): string {
   return "";
 }
 
-interface PlacedTile { letter: string; points: number; isBlank: boolean; }
+interface PlacedTile {
+  letter: string;
+  points: number;
+  isBlank: boolean;
+  placedBy: Player;
+}
+
+interface MoveEntry {
+  turn: number;
+  player: Player;
+  tiles: { letter: string; row: number; col: number; points: number }[];
+  totalPoints: number;
+}
 
 export default function ScrabbleSolver() {
   const [board, setBoard] = useState<(PlacedTile | null)[][]>(
     Array.from({ length: 15 }, () => Array(15).fill(null))
   );
   const [rackLetters, setRackLetters] = useState<string[]>([]);
+  const [currentTurn, setCurrentTurn] = useState<Player>("human");
+  const [turnNumber, setTurnNumber] = useState(1);
+  const [moves, setMoves] = useState<MoveEntry[]>([]);
+  const [humanScore, setHumanScore] = useState(0);
+  const [aiScore, setAiScore] = useState(0);
+  const [alert, setAlert] = useState<{ message: string; type: "error" | "success" } | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const alertTimeout = useRef<NodeJS.Timeout | null>(null);
 
-  const placeTile = useCallback((row: number, col: number, letter: string, isBlank = false) => {
+  const [pendingTiles, setPendingTiles] = useState<{ row: number; col: number; letter: string; points: number }[]>([]);
+
+  const showAlert = useCallback((message: string, type: "error" | "success" = "error") => {
+    if (alertTimeout.current) clearTimeout(alertTimeout.current);
+    setAlert({ message, type });
+    alertTimeout.current = setTimeout(() => setAlert(null), 5000);
+  }, []);
+
+  const verifyBoard = useCallback(async (boardState: (PlacedTile | null)[][]) => {
+    const hasTiles = boardState.some(row => row.some(cell => cell !== null));
+    if (!hasTiles) return;
+
+    setVerifying(true);
+    try {
+      const boardJson = boardState.map((row, y) =>
+        row.map((tile, x) => ({
+          isEmpty: tile === null,
+          tile: tile ? { character: tile.letter.toLowerCase(), isBlank: tile.isBlank } : null,
+          x, y,
+        }))
+      );
+
+      const res = await fetch("/api/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ board: boardJson, game: "scrabble", locale: "tr-TR" }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.invalidWords && data.invalidWords.length > 0) {
+          showAlert(`Invalid words: ${data.invalidWords.join(", ")}`, "error");
+        }
+      }
+    } catch {
+      // silently ignore verify errors
+    } finally {
+      setVerifying(false);
+    }
+  }, [showAlert]);
+
+  const placeTile = useCallback((row: number, col: number, letter: string, isBlank = false, player?: Player) => {
     const upper = letter.toUpperCase();
+    const pts = isBlank ? 0 : (POINTS_MAP[upper] ?? 0);
+    const who = player ?? currentTurn;
     setBoard((prev) => {
       const next = prev.map((r) => [...r]);
-      next[row][col] = { letter: upper, points: isBlank ? 0 : (POINTS_MAP[upper] ?? 0), isBlank };
+      next[row][col] = { letter: upper, points: pts, isBlank, placedBy: who };
       return next;
     });
-  }, []);
+    setPendingTiles(prev => [...prev.filter(t => !(t.row === row && t.col === col)), { row, col, letter: upper, points: pts }]);
+  }, [currentTurn]);
 
   const removeTile = useCallback((row: number, col: number) => {
     setBoard((prev) => {
@@ -81,21 +146,119 @@ export default function ScrabbleSolver() {
       next[row][col] = null;
       return next;
     });
+    setPendingTiles(prev => prev.filter(t => !(t.row === row && t.col === col)));
   }, []);
 
   const setRack = useCallback((letters: string[]) => {
     setRackLetters(letters.map((l) => l.toUpperCase()).slice(0, 7));
   }, []);
 
+  const calculateTurnPoints = (pendingTiles: { row: number, col: number, letter: string, points: number }[]) => {
+    if (pendingTiles.length === 0) return 0;
+
+    const wordsFormed = new Map<string, { r: number, c: number }[]>();
+
+    const addWord = (tilesCoords: { r: number, c: number }[]) => {
+      if (tilesCoords.length === 0) return;
+      const key = `${tilesCoords[0].r},${tilesCoords[0].c}-${tilesCoords[tilesCoords.length - 1].r},${tilesCoords[tilesCoords.length - 1].c}`;
+      if (!wordsFormed.has(key)) {
+        wordsFormed.set(key, tilesCoords);
+      }
+    };
+
+    for (const pt of pendingTiles) {
+      let cStart = pt.col;
+      while (cStart > 0 && board[pt.row][cStart - 1] !== null) cStart--;
+      let cEnd = pt.col;
+      while (cEnd < 14 && board[pt.row][cEnd + 1] !== null) cEnd++;
+      if (cEnd > cStart) {
+        const coords = [];
+        for (let c = cStart; c <= cEnd; c++) coords.push({ r: pt.row, c });
+        addWord(coords);
+      }
+
+      let rStart = pt.row;
+      while (rStart > 0 && board[rStart - 1][pt.col] !== null) rStart--;
+      let rEnd = pt.row;
+      while (rEnd < 14 && board[rEnd + 1][pt.col] !== null) rEnd++;
+      if (rEnd > rStart) {
+        const coords = [];
+        for (let r = rStart; r <= rEnd; r++) coords.push({ r, c: pt.col });
+        addWord(coords);
+      }
+    }
+
+    if (wordsFormed.size === 0 && pendingTiles.length === 1) {
+      addWord([{ r: pendingTiles[0].row, c: pendingTiles[0].col }]);
+    }
+
+    let totalTurnScore = 0;
+
+    for (const coords of wordsFormed.values()) {
+      let wordScore = 0;
+      let wordMultiplier = 1;
+
+      for (const { r, c } of coords) {
+        const tile = board[r][c]!;
+        const isNew = pendingTiles.some(pt => pt.row === r && pt.col === c);
+
+        let letterMultiplier = 1;
+        if (isNew) {
+          const cellType = getCellType(r, c);
+          if (cellType === "dl") letterMultiplier = 2;
+          if (cellType === "tl") letterMultiplier = 3;
+          if (cellType === "dw" || cellType === "star") wordMultiplier *= 2;
+          if (cellType === "tw") wordMultiplier *= 3;
+        }
+        wordScore += tile.points * letterMultiplier;
+      }
+
+      totalTurnScore += wordScore * wordMultiplier;
+    }
+
+    if (pendingTiles.length === 7) {
+      totalTurnScore += 50;
+    }
+
+    return totalTurnScore;
+  }
+
+  const endTurn = useCallback(() => {
+    if (pendingTiles.length === 0) {
+      showAlert("No tiles placed this turn!", "error");
+      return;
+    }
+
+    const turnPoints = calculateTurnPoints(pendingTiles);
+    const move: MoveEntry = {
+      turn: turnNumber,
+      player: currentTurn,
+      tiles: [...pendingTiles],
+      totalPoints: turnPoints,
+    };
+
+    setMoves(prev => [...prev, move]);
+
+    if (currentTurn === "human") {
+      setHumanScore(prev => prev + turnPoints);
+    } else {
+      setAiScore(prev => prev + turnPoints);
+    }
+
+    setPendingTiles([]);
+    setCurrentTurn(prev => prev === "human" ? "ai" : "human");
+    setTurnNumber(prev => prev + 1);
+    showAlert(`${currentTurn === "human" ? "Human" : "AI"} scored ${turnPoints} points!`, "success");
+  }, [pendingTiles, currentTurn, turnNumber, showAlert]);
+
   const getBoardJson = useCallback(() => {
     const boardJson = board.map((row, y) =>
       row.map((tile, x) => ({
         isEmpty: tile === null,
         tile: tile
-          ? { character: tile.letter.toLowerCase(), isBlank: tile.isBlank }
+          ? { character: tile.letter.toLowerCase(), isBlank: tile.isBlank, placedBy: tile.placedBy }
           : null,
-        x,
-        y,
+        x, y,
       }))
     );
     return {
@@ -113,10 +276,12 @@ export default function ScrabbleSolver() {
         if (!cell.isEmpty && cell.tile) {
           const letter = cell.tile.character.toUpperCase();
           const isBlank = cell.tile.isBlank ?? false;
+          const placedBy: Player = cell.tile.placedBy ?? "human";
           newBoard[cell.y][cell.x] = {
             letter,
             points: isBlank ? 0 : (POINTS_MAP[letter] ?? 0),
             isBlank,
+            placedBy,
           };
         }
       }
@@ -127,6 +292,10 @@ export default function ScrabbleSolver() {
     }
   }, []);
 
+  useEffect(() => {
+    verifyBoard(board);
+  }, [board, verifyBoard]);
+
   if (typeof window !== "undefined") {
     const w = window as any;
     w.placeTile = placeTile;
@@ -134,113 +303,266 @@ export default function ScrabbleSolver() {
     w.setRack = setRack;
     w.getBoardJson = getBoardJson;
     w.loadBoardJson = loadBoardJson;
+    w.endTurn = endTurn;
   }
 
-  return (
-    <main className="flex flex-col items-center justify-center min-h-screen p-4 gap-5">
-      <div className="flex items-center justify-center">
-        <div
-          id="scrabble-board"
-          className="grid gap-[2px] rounded-lg p-[3px]"
-          style={{
-            gridTemplateColumns: "30px repeat(15, 1fr)",
-            gridTemplateRows: "30px repeat(15, 1fr)",
-            background: "#f4f4f4",
-            border: "3px solid #e0e0e0",
-            width: "min(75vh, 85vw, 720px)",
-            height: "min(75vh, 85vw, 720px)",
-            boxShadow: "10px 10px 10px rgba(0,0,0,0.12)",
-          }}
-        >
-          <div />
-          {Array.from({ length: 15 }, (_, i) => (
-            <div key={`c${i}`} className="flex items-center justify-center text-xs font-bold select-none" style={{ color: "#9a9080" }}>
-              {i + 1}
-            </div>
-          ))}
+  const humanTiles: { letter: string; pos: string; pts: number }[] = [];
+  const aiTiles: { letter: string; pos: string; pts: number }[] = [];
+  board.forEach((row, r) => {
+    row.forEach((tile, c) => {
+      if (!tile) return;
+      const entry = { letter: tile.letter, pos: `${ROW_LABELS[r]}${c + 1}`, pts: tile.points };
+      if (tile.placedBy === "human") humanTiles.push(entry);
+      else aiTiles.push(entry);
+    });
+  });
 
-          {Array.from({ length: 15 }, (_, r) => (
-            <React.Fragment key={`r${r}`}>
-              <div className="flex items-center justify-center text-xs font-bold select-none" style={{ color: "#9a9080" }}>
-                {ROW_LABELS[r]}
+  return (
+    <main className="flex items-start justify-center min-h-screen p-4 gap-6">
+      <div className="flex flex-col items-center gap-5 flex-shrink-0">
+        {alert && (
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50">
+            <div className={`px-5 py-2.5 rounded-full shadow-sm border flex items-center gap-3 text-sm font-medium transition-all ${alert.type === "error" ? "bg-red-50 text-red-800 border-red-200" : "bg-emerald-50 text-emerald-800 border-emerald-200"
+              }`}>
+              <span>{alert.message}</span>
+              <button
+                className="opacity-50 hover:opacity-100 transition-opacity text-lg leading-none ml-1 pb-0.5"
+                onClick={() => setAlert(null)}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-center mt-8">
+          <div
+            id="scrabble-board"
+            className="grid gap-[2px] rounded-lg p-[3px]"
+            style={{
+              gridTemplateColumns: "30px repeat(15, 1fr)",
+              gridTemplateRows: "30px repeat(15, 1fr)",
+              background: "#f4f4f4",
+              border: "3px solid #e0e0e0",
+              width: "min(70vh, 75vw, 680px)",
+              height: "min(70vh, 75vw, 680px)",
+              boxShadow: "10px 10px 10px rgba(0,0,0,0.12)",
+            }}
+          >
+            <div />
+            {Array.from({ length: 15 }, (_, i) => (
+              <div key={`c${i}`} className="flex items-center justify-center text-xs font-bold select-none" style={{ color: "#9a9080" }}>
+                {i + 1}
               </div>
-              {Array.from({ length: 15 }, (_, c) => {
-                const type = getCellType(r, c);
-                const tile = board[r][c];
-                const s = cellStyle(type);
+            ))}
+
+            {Array.from({ length: 15 }, (_, r) => (
+              <React.Fragment key={`r${r}`}>
+                <div className="flex items-center justify-center text-xs font-bold select-none" style={{ color: "#9a9080" }}>
+                  {ROW_LABELS[r]}
+                </div>
+                {Array.from({ length: 15 }, (_, c) => {
+                  const type = getCellType(r, c);
+                  const tile = board[r][c];
+                  const s = cellStyle(type);
+
+                  const playerBorder = tile
+                    ? tile.placedBy === "human"
+                      ? "2px solid rgba(59,130,246,0.6)"
+                      : "2px solid rgba(239,68,68,0.6)"
+                    : undefined;
+
+                  return (
+                    <div
+                      key={`${r}-${c}`}
+                      className="relative flex items-center justify-center rounded-[3px] overflow-hidden transition-all duration-150"
+                      style={{ background: s.bg }}
+                      title={`${ROW_LABELS[r]}${c + 1}${tile ? ` (${tile.placedBy})` : ""}`}
+                    >
+                      {tile ? (
+                        <div
+                          className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-[14px] font-extrabold z-[1]"
+                          style={{
+                            background: tile.isBlank ? "rgb(255, 255, 255)" : (LETTER_COLORS[tile.letter] || "#999"),
+                            color: tile.isBlank ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
+                            textShadow: "0 1px 2px rgba(0,0,0,0.18)",
+                            boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.10)",
+                            border: playerBorder,
+                          }}
+                        >
+                          {tile.letter}
+                          <span className="absolute bottom-[1px] right-[3px] text-[7px] font-bold">
+                            {tile.points}
+                          </span>
+                          <span
+                            className="absolute top-[1px] left-[2px] w-[5px] h-[5px] rounded-full"
+                            style={{ background: tile.placedBy === "human" ? "#3b82f6" : "#ef4444" }}
+                          />
+                        </div>
+                      ) : (
+                        <span
+                          className={`${s.labelSize} font-extrabold text-center leading-tight pointer-events-none`}
+                          style={{ color: s.labelColor }}
+                        >
+                          {getCellLabel(type)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-center">
+          <div className="flex gap-1.5" id="letter-rack">
+            {Array.from({ length: 7 }, (_, i) => {
+              const letter = rackLetters[i];
+              if (letter) {
                 return (
                   <div
-                    key={`${r}-${c}`}
-                    className="relative flex items-center justify-center rounded-[3px] overflow-hidden transition-all duration-150"
-                    style={{ background: s.bg }}
-                    title={`${ROW_LABELS[r]}${c + 1}`}
+                    key={i}
+                    className="w-[52px] h-[60px] flex items-center justify-center rounded-[7px] relative border-2 border-transparent"
+                    style={{
+                      background: letter === " " ? "rgb(255, 255, 255)" : LETTER_COLORS[letter] || "#999",
+                      boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.10)",
+                      color: letter === " " ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
+                    }}
                   >
-                    {tile ? (
-                      <div
-                        className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-[16px] font-extrabold text-white z-[1]"
-                        style={{
-                          background: tile.isBlank ? "rgb(255, 255, 255)" : (LETTER_COLORS[tile.letter] || "#999"),
-                          color: tile.isBlank ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
-                          textShadow: "0 1px 2px rgba(0,0,0,0.18)",
-                          boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.10)",
-                        }}
-                      >
-                        {tile.letter}
-                        <span className="absolute bottom-[1px] right-[3px] text-[10px] font-bold">
-                          {tile.points}
-                        </span>
-                      </div>
-                    ) : (
-                      <span
-                        className={`${s.labelSize} font-extrabold text-center leading-tight pointer-events-none`}
-                        style={{ color: s.labelColor }}
-                      >
-                        {getCellLabel(type)}
-                      </span>
-                    )}
+                    <span
+                      className="text-2xl font-extrabold"
+                      style={{ textShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
+                    >
+                      {letter}
+                    </span>
+                    <span className="absolute bottom-1 right-1.5 text-[10px] font-bold">
+                      {POINTS_MAP[letter] ?? 0}
+                    </span>
                   </div>
                 );
-              })}
-            </React.Fragment>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex items-center justify-center">
-        <div className="flex gap-1.5" id="letter-rack">
-          {Array.from({ length: 7 }, (_, i) => {
-            const letter = rackLetters[i];
-            if (letter) {
+              }
               return (
                 <div
                   key={i}
-                  className="w-[52px] h-[60px] flex items-center justify-center rounded-[7px] relative border-2 border-transparent"
-                  style={{
-                    background: letter === ' ' ? "rgb(255, 255, 255)" : LETTER_COLORS[letter] || "#999",
-                    boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.10)",
-                    color: letter === ' ' ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
-                  }}
-                >
-                  <span
-                    className="text-2xl font-extrabold text-white"
-                    style={{ textShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
-                  >
-                    {letter}
-                  </span>
-                  <span className="absolute bottom-1 right-1.5 text-[10px] font-bold">
-                    {POINTS_MAP[letter] ?? 0}
-                  </span>
-                </div>
+                  className="w-[52px] h-[60px] bg-white border-2 border-gray-300 rounded-[7px] flex items-center justify-center"
+                />
               );
-            }
-            return (
-              <div
-                key={i}
-                className="w-[52px] h-[60px] bg-white border-2 border-gray-300 rounded-[7px] flex items-center justify-center"
-              />
-            );
-          })}
+            })}
+          </div>
         </div>
+      </div>
+
+      <div
+        className="w-[320px] flex-shrink-0 flex flex-col gap-6 p-6 rounded-[8px] mt-8"
+        style={{
+          background: "#f4f4f4",
+          border: "3px solid #e0e0e0",
+          boxShadow: "10px 10px 10px rgba(0,0,0,0.12)",
+          height: "min(70vh, 75vw, 680px)",
+        }}
+      >
+
+        <div className="flex justify-between items-end pb-6 border-b-[3px] border-[#e0e0e0]">
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">Human</span>
+            <span className="text-4xl font-light text-gray-900 leading-none">{humanScore}</span>
+            <span className="text-[10px] text-gray-400 mt-1.5">{humanTiles.length} tiles</span>
+          </div>
+
+          <div className="flex flex-col items-center relative">
+            {verifying && <span className="absolute -top-5 text-[9px] uppercase tracking-wider text-amber-500 font-semibold animate-pulse">Verifying…</span>}
+            <div className="flex items-center gap-1.5 mb-3">
+              <span className={`w-1.5 h-1.5 rounded-full ${currentTurn === "human" ? "bg-blue-500" : "bg-red-500"}`} />
+              <span className="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Turn {turnNumber}</span>
+            </div>
+            <button
+              onClick={endTurn}
+              className={`px-5 py-2 rounded-full text-xs font-semibold transition-all ${currentTurn === "human"
+                ? "bg-gray-900 text-white hover:bg-gray-800 shadow-sm active:scale-95"
+                : "bg-white text-gray-400 border border-[#e0e0e0] cursor-not-allowed shadow-sm"
+                }`}
+            >
+              {currentTurn === "human" ? "End Turn" : "AI Thinking"}
+            </button>
+            {pendingTiles.length > 0 && (
+              <span className="text-[10px] text-gray-500 mt-2 absolute -bottom-5 whitespace-nowrap">
+                +{calculateTurnPoints(pendingTiles)} pending
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col text-right">
+            <span className="text-[10px] uppercase tracking-widest text-gray-500 mb-1.5 font-bold">AI</span>
+            <span className="text-4xl font-light text-gray-900 leading-none">{aiScore}</span>
+            <span className="text-[10px] text-gray-400 mt-1.5">{aiTiles.length} tiles</span>
+          </div>
+        </div>
+
+        <div className="flex flex-col flex-1 min-h-[100px] overflow-hidden">
+          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-4">History</span>
+          <div className="flex-1 overflow-y-auto pr-2 space-y-4">
+            {moves.length === 0 ? (
+              <div className="text-xs text-gray-400 font-light">No moves yet.</div>
+            ) : (
+              [...moves].reverse().map((move, idx) => (
+                <div key={idx} className="flex items-start gap-3 group">
+                  <span className={`mt-1.5 w-1.5 h-1.5 rounded-full flex-shrink-0 ${move.player === "human" ? "bg-blue-400" : "bg-red-400"
+                    }`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-medium text-gray-700">
+                        {move.player === "human" ? "Human" : "AI"}
+                      </span>
+                      <span className="text-xs font-semibold text-gray-900">+{move.totalPoints}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {move.tiles.map((t, ti) => (
+                        <span key={ti} className="text-[10px] font-medium text-gray-700 bg-white border border-[#e0e0e0] px-1.5 py-0.5 rounded-[4px] shadow-sm">
+                          {t.letter} <span className="text-[8px] text-gray-400 ml-0.5">{ROW_LABELS[t.row]}{t.col + 1}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col pb-2">
+          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-3">Board Tiles</span>
+          <div className="flex flex-col gap-4 max-h-[150px] overflow-y-auto pr-2">
+            {humanTiles.length > 0 && (
+              <div>
+                <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Human</span>
+                <div className="flex flex-wrap gap-1">
+                  {humanTiles.map((t, i) => (
+                    <span key={i} className="text-[10px] font-medium text-gray-600 bg-white px-1.5 py-0.5 rounded-[4px] border border-blue-200 shadow-sm hover:border-blue-400 transition-colors cursor-default" title={t.pos}>
+                      {t.letter} <span className="opacity-40 ml-0.5 text-[8px]">{t.pts}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {aiTiles.length > 0 && (
+              <div>
+                <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">AI</span>
+                <div className="flex flex-wrap gap-1">
+                  {aiTiles.map((t, i) => (
+                    <span key={i} className="text-[10px] font-medium text-gray-600 bg-white px-1.5 py-0.5 rounded-[4px] border border-red-200 shadow-sm hover:border-red-400 transition-colors cursor-default" title={t.pos}>
+                      {t.letter} <span className="opacity-40 ml-0.5 text-[8px]">{t.pts}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {humanTiles.length === 0 && aiTiles.length === 0 && (
+              <div className="text-xs text-gray-400 font-light">Board is empty.</div>
+            )}
+          </div>
+        </div>
+
       </div>
     </main>
   );

@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { getConfig, hasConfig } from '@scrabble-solver/configs';
 import { BLANK } from '@scrabble-solver/constants';
 import { dictionaries } from '@scrabble-solver/dictionaries';
@@ -12,7 +13,6 @@ import {
   isGame,
   isLocale,
 } from '@scrabble-solver/types';
-import { type NextApiRequest, type NextApiResponse } from 'next';
 
 import { isBoardValid, isCharacterValid } from '@/utils';
 
@@ -28,10 +28,10 @@ interface RequestData {
   locale: Locale;
 }
 
-const solve = async (request: NextApiRequest, response: NextApiResponse): Promise<void> => {
-
+export async function POST(request: Request) {
   try {
-    const { board, characters, config, game, locale } = parseRequest(request);
+    const body = await request.json();
+    const { board, characters, config, game, locale } = parseRequest(body);
 
     console.info('solve - request', {
       payload: {
@@ -45,19 +45,21 @@ const solve = async (request: NextApiRequest, response: NextApiResponse): Promis
       },
     });
 
+    console.log(body);
     const trie = await dictionaries.get(locale);
     const tiles = characters.map((character) => new Tile({ character, isBlank: character === BLANK }));
     const results = solveScrabble(trie, config, board, tiles);
-    response.status(200).send(results);
+
+    return NextResponse.json(results);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('solve - error', { error });
-    response.status(500).send({ error: 'Server error', message });
+    return NextResponse.json({ error: 'Server error', message }, { status: 500 });
   }
-};
+}
 
-const parseRequest = (request: NextApiRequest): RequestData => {
-  const { board: boardJson, characters, game, locale } = request.body;
+const parseRequest = (body: any): RequestData => {
+  const { board: boardJson, characters, game, locale } = body;
 
   if (!isLocale(locale)) {
     throw new Error('Invalid "locale" parameter');
@@ -103,11 +105,3 @@ const parseRequest = (request: NextApiRequest): RequestData => {
     locale,
   };
 };
-
-export const config = {
-  api: {
-    responseLimit: '25mb',
-  },
-};
-
-export default solve;

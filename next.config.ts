@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  serverExternalPackages: ['unzipper', '@scrabble-solver/dictionaries', '@scrabble-solver/word-lists'],
 };
 
 export default nextConfig;
