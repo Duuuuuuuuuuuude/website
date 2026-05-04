@@ -153,8 +153,11 @@ export default function ScrabbleSolver() {
     setRackLetters(letters.map((l) => l.toUpperCase()).slice(0, 7));
   }, []);
 
-  const calculateTurnPoints = (pendingTiles: { row: number, col: number, letter: string, points: number }[]) => {
-    if (pendingTiles.length === 0) return 0;
+  const calculateTurnPoints = (
+    tiles: { row: number, col: number, letter: string, points: number }[],
+    currentBoard: (PlacedTile | null)[][]
+  ) => {
+    if (tiles.length === 0) return 0;
 
     const wordsFormed = new Map<string, { r: number, c: number }[]>();
 
@@ -166,11 +169,11 @@ export default function ScrabbleSolver() {
       }
     };
 
-    for (const pt of pendingTiles) {
+    for (const pt of tiles) {
       let cStart = pt.col;
-      while (cStart > 0 && board[pt.row][cStart - 1] !== null) cStart--;
+      while (cStart > 0 && currentBoard[pt.row][cStart - 1] !== null) cStart--;
       let cEnd = pt.col;
-      while (cEnd < 14 && board[pt.row][cEnd + 1] !== null) cEnd++;
+      while (cEnd < 14 && currentBoard[pt.row][cEnd + 1] !== null) cEnd++;
       if (cEnd > cStart) {
         const coords = [];
         for (let c = cStart; c <= cEnd; c++) coords.push({ r: pt.row, c });
@@ -178,9 +181,9 @@ export default function ScrabbleSolver() {
       }
 
       let rStart = pt.row;
-      while (rStart > 0 && board[rStart - 1][pt.col] !== null) rStart--;
+      while (rStart > 0 && currentBoard[rStart - 1][pt.col] !== null) rStart--;
       let rEnd = pt.row;
-      while (rEnd < 14 && board[rEnd + 1][pt.col] !== null) rEnd++;
+      while (rEnd < 14 && currentBoard[rEnd + 1][pt.col] !== null) rEnd++;
       if (rEnd > rStart) {
         const coords = [];
         for (let r = rStart; r <= rEnd; r++) coords.push({ r, c: pt.col });
@@ -188,8 +191,8 @@ export default function ScrabbleSolver() {
       }
     }
 
-    if (wordsFormed.size === 0 && pendingTiles.length === 1) {
-      addWord([{ r: pendingTiles[0].row, c: pendingTiles[0].col }]);
+    if (wordsFormed.size === 0 && tiles.length === 1) {
+      addWord([{ r: tiles[0].row, c: tiles[0].col }]);
     }
 
     let totalTurnScore = 0;
@@ -199,8 +202,8 @@ export default function ScrabbleSolver() {
       let wordMultiplier = 1;
 
       for (const { r, c } of coords) {
-        const tile = board[r][c]!;
-        const isNew = pendingTiles.some(pt => pt.row === r && pt.col === c);
+        const tile = currentBoard[r][c]!;
+        const isNew = tiles.some(pt => pt.row === r && pt.col === c);
 
         let letterMultiplier = 1;
         if (isNew) {
@@ -216,24 +219,25 @@ export default function ScrabbleSolver() {
       totalTurnScore += wordScore * wordMultiplier;
     }
 
-    if (pendingTiles.length === 7) {
+    if (tiles.length === 7) {
       totalTurnScore += 50;
     }
 
     return totalTurnScore;
   }
 
-  const endTurn = useCallback(() => {
-    if (pendingTiles.length === 0) {
+  const endTurn = useCallback((manualTiles?: typeof pendingTiles, manualPoints?: number) => {
+    const tilesToProcess = manualTiles ?? pendingTiles;
+    if (tilesToProcess.length === 0) {
       showAlert("No tiles placed this turn!", "error");
       return;
     }
 
-    const turnPoints = calculateTurnPoints(pendingTiles);
+    const turnPoints = manualPoints ?? calculateTurnPoints(tilesToProcess, board);
     const move: MoveEntry = {
       turn: turnNumber,
       player: currentTurn,
-      tiles: [...pendingTiles],
+      tiles: [...tilesToProcess],
       totalPoints: turnPoints,
     };
 
@@ -249,7 +253,22 @@ export default function ScrabbleSolver() {
     setCurrentTurn(prev => prev === "human" ? "ai" : "human");
     setTurnNumber(prev => prev + 1);
     showAlert(`${currentTurn === "human" ? "Human" : "AI"} scored ${turnPoints} points!`, "success");
-  }, [pendingTiles, currentTurn, turnNumber, showAlert]);
+  }, [pendingTiles, board, currentTurn, turnNumber, showAlert]);
+
+  const skipTurn = useCallback(() => {
+    const move: MoveEntry = {
+      turn: turnNumber,
+      player: currentTurn,
+      tiles: [],
+      totalPoints: 0,
+    };
+
+    setMoves(prev => [...prev, move]);
+    setPendingTiles([]);
+    setCurrentTurn(prev => prev === "human" ? "ai" : "human");
+    setTurnNumber(prev => prev + 1);
+    showAlert(`${currentTurn === "human" ? "Human" : "AI"} skipped their turn.`, "error");
+  }, [currentTurn, turnNumber, showAlert]);
 
   const getBoardJson = useCallback(() => {
     const boardJson = board.map((row, y) =>
@@ -296,6 +315,50 @@ export default function ScrabbleSolver() {
     verifyBoard(board);
   }, [board, verifyBoard]);
 
+  useEffect(() => {
+    const solve = async () => {
+      const boardJson = getBoardJson();
+      const res: any[] = await fetch("/api/solve", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          board: boardJson.board,
+          characters: boardJson.characters,
+          game: boardJson.game,
+          locale: boardJson.locale,
+        }),
+      }).then((res) => res.json());
+
+      if (res.length > 0) {
+        const bestMove = res.sort((a, b) => b.points - a.points)[0];
+        let availableRackLetters = [...rackLetters];
+        const aiPlacedTiles: typeof pendingTiles = [];
+
+        for (const cell of bestMove.cells) {
+          if (cell.isEmpty) {
+            const letter = cell.tile?.character.toUpperCase() ?? "";
+            const isBlank = cell.tile?.isBlank ?? false;
+            const points = isBlank ? 0 : (POINTS_MAP[letter] ?? 0);
+
+            console.log(`Placing ${letter} at ${cell.x},${cell.y}`);
+            placeTile(cell.y, cell.x, letter, isBlank, 'ai');
+            aiPlacedTiles.push({ row: cell.y, col: cell.x, letter, points });
+            availableRackLetters = availableRackLetters.filter((l) => l !== letter);
+          }
+        }
+        setRackLetters(availableRackLetters);
+        endTurn(aiPlacedTiles, bestMove.points);
+      } else {
+        skipTurn();
+      }
+    }
+    if (currentTurn === "ai") {
+      solve();
+    }
+  }, [currentTurn, skipTurn]);
+
   if (typeof window !== "undefined") {
     const w = window as any;
     w.placeTile = placeTile;
@@ -304,6 +367,7 @@ export default function ScrabbleSolver() {
     w.getBoardJson = getBoardJson;
     w.loadBoardJson = loadBoardJson;
     w.endTurn = endTurn;
+    w.skipTurn = skipTurn;
   }
 
   const humanTiles: { letter: string; pos: string; pts: number }[] = [];
@@ -454,7 +518,7 @@ export default function ScrabbleSolver() {
       </div>
 
       <div
-        className="w-[320px] flex-shrink-0 flex flex-col gap-6 p-6 rounded-[8px] mt-8"
+        className="w-[380px] flex-shrink-0 flex flex-col gap-6 p-6 rounded-[8px] mt-8"
         style={{
           background: "#f4f4f4",
           border: "3px solid #e0e0e0",
@@ -476,18 +540,31 @@ export default function ScrabbleSolver() {
               <span className={`w-1.5 h-1.5 rounded-full ${currentTurn === "human" ? "bg-blue-500" : "bg-red-500"}`} />
               <span className="text-[11px] uppercase tracking-widest text-gray-500 font-bold">Turn {turnNumber}</span>
             </div>
-            <button
-              onClick={endTurn}
-              className={`px-5 py-2 rounded-full text-xs font-semibold transition-all ${currentTurn === "human"
-                ? "bg-gray-900 text-white hover:bg-gray-800 shadow-sm active:scale-95"
-                : "bg-white text-gray-400 border border-[#e0e0e0] cursor-not-allowed shadow-sm"
-                }`}
-            >
-              {currentTurn === "human" ? "End Turn" : "AI Thinking"}
-            </button>
+            <div className={`flex rounded-full overflow-hidden shadow-sm transition-all border ${currentTurn === "human" ? "border-gray-900" : "border-[#e0e0e0]"}`}>
+              <button
+                onClick={skipTurn}
+                disabled={currentTurn !== "human"}
+                className={`px-3 py-1.5 text-[11px] font-bold transition-all whitespace-nowrap ${currentTurn === "human"
+                  ? "bg-white text-gray-700 hover:bg-gray-100 active:bg-gray-200"
+                  : "bg-white text-gray-300 cursor-not-allowed"
+                  }`}
+              >
+                SKIP
+              </button>
+              <button
+                onClick={() => endTurn()}
+                disabled={currentTurn !== "human"}
+                className={`px-4 py-1.5 text-[11px] font-bold transition-all whitespace-nowrap ${currentTurn === "human"
+                  ? "bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-950"
+                  : "bg-white text-gray-400 cursor-not-allowed border-l border-[#e0e0e0]"
+                  }`}
+              >
+                {currentTurn === "human" ? "END TURN" : "AI THINKING"}
+              </button>
+            </div>
             {pendingTiles.length > 0 && (
               <span className="text-[10px] text-gray-500 mt-2 absolute -bottom-5 whitespace-nowrap">
-                +{calculateTurnPoints(pendingTiles)} pending
+                +{calculateTurnPoints(pendingTiles, board )} pending
               </span>
             )}
           </div>
