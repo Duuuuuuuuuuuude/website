@@ -101,13 +101,7 @@ export default function ScrabbleSolver() {
 
     setVerifying(true);
     try {
-      const boardJson = boardState.map((row, y) =>
-        row.map((tile, x) => ({
-          isEmpty: tile === null,
-          tile: tile ? { character: tile.letter.toLowerCase(), isBlank: tile.isBlank } : null,
-          x, y,
-        }))
-      );
+      const boardJson = getBoardJson();
 
       const res = await fetch("/api/verify", {
         method: "POST",
@@ -275,14 +269,14 @@ export default function ScrabbleSolver() {
       row.map((tile, x) => ({
         isEmpty: tile === null,
         tile: tile
-          ? { character: tile.letter.toLowerCase(), isBlank: tile.isBlank, placedBy: tile.placedBy }
+          ? { character: tile.letter.toLocaleLowerCase('tr-TR'), isBlank: tile.isBlank, placedBy: tile.placedBy }
           : null,
         x, y,
       }))
     );
     return {
       board: boardJson,
-      characters: rackLetters.map((l) => l.toLowerCase()),
+      characters: rackLetters.map((l) => l.toLocaleLowerCase('tr-TR')),
       game: "scrabble",
       locale: "tr-TR",
     };
