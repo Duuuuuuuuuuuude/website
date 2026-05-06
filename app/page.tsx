@@ -3,14 +3,14 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 
 const LETTER_COLORS: Record<string, string> = {
-  A: "#e8b830", E: "#e8b830",
-  I: "#7cb342", İ: "#7cb342", Y: "#7cb342",
-  O: "#5c9fd4", U: "#5c9fd4",
-  Ö: "#ab7fc7", Ü: "#ab7fc7",
-  B: "#ef8c3b", C: "#ef8c3b", Ç: "#ef8c3b", D: "#ef8c3b", F: "#ef8c3b",
-  G: "#4caf50", Ğ: "#4caf50", H: "#4caf50", J: "#4caf50", K: "#4caf50",
-  L: "#42a5f5", M: "#42a5f5", N: "#42a5f5", P: "#42a5f5", R: "#42a5f5",
-  S: "#e57390", Ş: "#e57390", T: "#e57390", V: "#e57390", Z: "#e57390",
+  A: "#efe3ae", E: "#efe3ae",
+  I: "#bae3ba", İ: "#efe3ae", Y: "#c7d8f9",
+  O: "#bae3ba", U: "#bae3ba",
+  Ö: "#f7c2aa", Ü: "#c7d8f9",
+  B: "#c7d8f9", C: "#c7d8f9", Ç: "#c7d8f9", D: "#c7d8f9", F: "#f7c2aa",
+  G: "#f7c2aa", Ğ: "#f7c2aa", H: "#f7c2aa", J: "#f7c2aa", K: "#efe3ae",
+  L: "#efe3ae", M: "#bae3ba", N: "#efe3ae", P: "#f7c2aa", R: "#efe3ae",
+  S: "#bae3ba", Ş: "#c7d8f9", T: "#efe3ae", V: "#f7c2aa", Z: "#c7d8f9",
 };
 
 const POINTS_MAP: Record<string, number> = {
@@ -448,7 +448,7 @@ export default function ScrabbleSolver() {
                           className="absolute inset-[1px] flex items-center justify-center rounded-[3px] text-2xl font-extrabold z-[1]"
                           style={{
                             background: tile.isBlank ? "rgb(255, 255, 255)" : (LETTER_COLORS[tile.letter] || "#999"),
-                            color: tile.isBlank ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
+                            color: "rgb(0, 0, 0)",
                             textShadow: "0 1px 2px rgba(0,0,0,0.18)",
                             // boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.10)",
                             border: playerBorder,
@@ -491,7 +491,7 @@ export default function ScrabbleSolver() {
                     style={{
                       background: letter === " " ? "rgb(255, 255, 255)" : LETTER_COLORS[letter] || "#999",
                       // boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.10)",
-                      color: letter === " " ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
+                      color: "rgb(0, 0, 0)",
                     }}
                   >
                     <span
@@ -564,7 +564,7 @@ export default function ScrabbleSolver() {
             </div>
             {pendingTiles.length > 0 && (
               <span className="text-[10px] text-gray-500 mt-2 absolute -bottom-5 whitespace-nowrap">
-                +{calculateTurnPoints(pendingTiles, board )} pending
+                +{calculateTurnPoints(pendingTiles, board)} pending
               </span>
             )}
           </div>
