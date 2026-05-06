@@ -102,11 +102,12 @@ export default function ScrabbleSolver() {
     setVerifying(true);
     try {
       const boardJson = getBoardJson();
+      console.log(boardJson);
 
       const res = await fetch("/api/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ board: boardJson, game: "scrabble", locale: "tr-TR" }),
+        body: JSON.stringify(boardJson),
       });
 
       if (res.ok) {
@@ -339,7 +340,17 @@ export default function ScrabbleSolver() {
             console.log(`Placing ${letter} at ${cell.x},${cell.y}`);
             placeTile(cell.y, cell.x, letter, isBlank, 'ai');
             aiPlacedTiles.push({ row: cell.y, col: cell.x, letter, points });
-            availableRackLetters = availableRackLetters.filter((l) => l !== letter);
+
+            const letterToFind = isBlank ? " " : letter;
+            const index = availableRackLetters.indexOf(letterToFind);
+            if (index !== -1) {
+              availableRackLetters[index] = "";
+            } else {
+              const fallbackIndex = availableRackLetters.indexOf(letter);
+              if (fallbackIndex !== -1) {
+                availableRackLetters[fallbackIndex] = "";
+              }
+            }
           }
         }
         setRackLetters(availableRackLetters);
