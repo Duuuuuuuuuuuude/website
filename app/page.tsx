@@ -88,6 +88,19 @@ export default function ScrabbleSolver() {
   const alertTimeout = useRef<NodeJS.Timeout | null>(null);
 
   const [pendingTiles, setPendingTiles] = useState<{ row: number; col: number; letter: string; points: number }[]>([]);
+  const [isScanning, setIsScanning] = useState(false);
+  const [blankPrompt, setBlankPrompt] = useState<{
+    current: { row: number, col: number, letter: string };
+    remaining: { row: number, col: number, letter: string }[];
+    allProcessed: { row: number, col: number, letter: string, isBlank: boolean }[];
+  } | null>(null);
+
+  const ws = useRef<WebSocket | null>(null);
+  const boardRef = useRef(board);
+
+  useEffect(() => {
+    boardRef.current = board;
+  }, [board]);
 
   const showAlert = useCallback((message: string, type: "error" | "success" = "error") => {
     if (alertTimeout.current) clearTimeout(alertTimeout.current);
@@ -143,6 +156,127 @@ export default function ScrabbleSolver() {
     });
     setPendingTiles(prev => prev.filter(t => !(t.row === row && t.col === col)));
   }, []);
+
+  const finishScanPlacement = useCallback((newTiles: { row: number, col: number, letter: string, isBlank: boolean }[]) => {
+    const currentBoard = boardRef.current;
+    const nextBoard = currentBoard.map(r => [...r]);
+    const tilesToProcess = newTiles.map(t => {
+      const upper = t.letter.toUpperCase();
+      const pts = t.isBlank ? 0 : (POINTS_MAP[upper] ?? 0);
+      nextBoard[t.row][t.col] = { letter: upper, points: pts, isBlank: t.isBlank, placedBy: "human" };
+      return { row: t.row, col: t.col, letter: upper, points: pts };
+    });
+
+    setBoard(nextBoard);
+
+    setPendingTiles(prev => {
+      const updated = [...prev];
+      for (const tp of tilesToProcess) {
+        if (!updated.some(p => p.row === tp.row && p.col === tp.col)) {
+          updated.push(tp);
+        }
+      }
+      return updated;
+    });
+
+    showAlert(`Scanned ${tilesToProcess.length} tiles. Please verify and click End Turn.`, "success");
+  }, [showAlert]);
+
+  const handleScanResults = useCallback((data: { board: Record<string, string>, rack: (string | null)[] }) => {
+    setIsScanning(false);
+    const currentBoard = boardRef.current;
+
+    // Process rack
+    const newRack = data.rack.map(l => l === "EMPTY" ? " " : l === null ? "" : l).filter(l => l !== "");
+    setRackLetters(newRack);
+
+    // Process board
+    const newTilesFromScan: { row: number, col: number, letter: string }[] = [];
+
+    for (const [cell, letter] of Object.entries(data.board)) {
+      const rStr = cell.charAt(0);
+      const cStr = cell.slice(1);
+      const row = ROW_LABELS.indexOf(rStr);
+      const col = parseInt(cStr) - 1;
+
+      if (currentBoard[row][col] === null) {
+        newTilesFromScan.push({ row, col, letter });
+      }
+    }
+
+    if (newTilesFromScan.length === 0) {
+      showAlert("No new tiles detected on the board!", "error");
+      return;
+    }
+
+    const blanks = newTilesFromScan.filter(t => t.letter === "EMPTY");
+    const nonBlanks = newTilesFromScan.filter(t => t.letter !== "EMPTY").map(t => ({ ...t, isBlank: false }));
+
+    if (blanks.length > 0) {
+      setBlankPrompt({
+        current: blanks[0],
+        remaining: blanks.slice(1),
+        allProcessed: nonBlanks
+      });
+    } else {
+      finishScanPlacement(nonBlanks);
+    }
+  }, [showAlert, finishScanPlacement]);
+
+  const handleScanResultsRef = useRef(handleScanResults);
+  useEffect(() => {
+    handleScanResultsRef.current = handleScanResults;
+  }, [handleScanResults]);
+
+  useEffect(() => {
+    const connectWs = () => {
+      const socket = new WebSocket("ws://localhost:8765");
+      socket.onopen = () => {
+        console.log("Connected to WS");
+      };
+      socket.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.error) {
+          showAlert(data.error, "error");
+          setIsScanning(false);
+          return;
+        }
+        handleScanResultsRef.current(data);
+      };
+      socket.onclose = () => {
+        setTimeout(connectWs, 3000);
+      };
+      ws.current = socket;
+    };
+    connectWs();
+    return () => ws.current?.close();
+  }, [showAlert]);
+
+  const handleBlankSubmit = (letter: string) => {
+    const upper = letter.toUpperCase();
+    if (!POINTS_MAP.hasOwnProperty(upper)) {
+      showAlert("Invalid letter for Turkish Scrabble!", "error");
+      return;
+    }
+
+    if (!blankPrompt) return;
+
+    const newProcessed = [
+      ...blankPrompt.allProcessed,
+      { ...blankPrompt.current, letter: upper, isBlank: true }
+    ];
+
+    if (blankPrompt.remaining.length > 0) {
+      setBlankPrompt({
+        current: blankPrompt.remaining[0],
+        remaining: blankPrompt.remaining.slice(1),
+        allProcessed: newProcessed
+      });
+    } else {
+      setBlankPrompt(null);
+      finishScanPlacement(newProcessed);
+    }
+  };
 
   const setRack = useCallback((letters: string[]) => {
     setRackLetters(letters.map((l) => l.toUpperCase()).slice(0, 7));
@@ -249,6 +383,27 @@ export default function ScrabbleSolver() {
     setTurnNumber(prev => prev + 1);
     showAlert(`${currentTurn === "human" ? "Human" : "AI"} scored ${turnPoints} points!`, "success");
   }, [pendingTiles, board, currentTurn, turnNumber, showAlert]);
+
+  const handleEndTurnClick = () => {
+    endTurn();
+  };
+
+  const handleScanBoardClick = () => {
+    if (ws.current && ws.current.readyState === WebSocket.OPEN) {
+      setBoard(prev => {
+        const next = prev.map(r => [...r]);
+        pendingTiles.forEach(pt => {
+          next[pt.row][pt.col] = null;
+        });
+        return next;
+      });
+      setPendingTiles([]);
+      setIsScanning(true);
+      ws.current.send("scan_board");
+    } else {
+      showAlert("WebSocket not connected!", "error");
+    }
+  };
 
   const skipTurn = useCallback(() => {
     const move: MoveEntry = {
@@ -388,6 +543,32 @@ export default function ScrabbleSolver() {
 
   return (
     <main className="flex items-start justify-center min-h-screen p-4 gap-6">
+      {blankPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="bg-white p-6 rounded-xl shadow-2xl w-80 text-center transform transition-all scale-100">
+            <h2 className="text-xl font-bold mb-2 text-gray-800">Blank Tile Found!</h2>
+            <p className="mb-6 text-sm text-gray-500 font-medium">
+              What letter does the blank tile at <span className="font-extrabold text-blue-600">{ROW_LABELS[blankPrompt.current.row]}{blankPrompt.current.col + 1}</span> represent?
+            </p>
+            <input
+              autoFocus
+              type="text"
+              maxLength={1}
+              className="w-20 h-20 text-center text-4xl font-extrabold border-[3px] border-gray-200 rounded-xl uppercase focus:border-blue-500 focus:ring-4 focus:ring-blue-100 outline-none mb-4 transition-all shadow-inner text-gray-800"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const val = e.currentTarget.value.toUpperCase();
+                  if (val.trim()) {
+                    handleBlankSubmit(val);
+                  }
+                }
+              }}
+            />
+            <p className="text-xs text-gray-400 font-medium mt-2">Type a letter and press Enter</p>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col items-center gap-5 flex-shrink-0">
         {alert && (
           <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50">
@@ -523,7 +704,7 @@ export default function ScrabbleSolver() {
       </div>
 
       <div
-        className="w-[380px] flex-shrink-0 flex flex-col gap-6 p-6 rounded-[8px] mt-8"
+        className="w-[420px] flex-shrink-0 flex flex-col gap-6 p-6 rounded-[8px] mt-8"
         style={{
           background: "#f4f4f4",
           border: "3px solid #e0e0e0",
@@ -545,7 +726,7 @@ export default function ScrabbleSolver() {
               <span className={`w-1.5 h-1.5 rounded-full ${currentTurn === "human" ? "bg-blue-500" : "bg-red-500"}`} />
               <span className="text-[11px] uppercase tracking-widest text-gray-500 font-bold">Turn {turnNumber}</span>
             </div>
-            <div className={`flex rounded-full overflow-hidden shadow-sm transition-all border ${currentTurn === "human" ? "border-gray-900" : "border-[#e0e0e0]"}`}>
+            <div className={`flex rounded-full overflow-hidden shadow-sm transition-all border-[1.5px] ${currentTurn === "human" ? "border-gray-900" : "border-[#e0e0e0]"}`}>
               <button
                 onClick={skipTurn}
                 disabled={currentTurn !== "human"}
@@ -557,19 +738,29 @@ export default function ScrabbleSolver() {
                 SKIP
               </button>
               <button
-                onClick={() => endTurn()}
-                disabled={currentTurn !== "human"}
-                className={`px-4 py-1.5 text-[11px] font-bold transition-all whitespace-nowrap ${currentTurn === "human"
-                  ? "bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-950"
-                  : "bg-white text-gray-400 cursor-not-allowed border-l border-[#e0e0e0]"
+                onClick={handleScanBoardClick}
+                disabled={currentTurn !== "human" || isScanning}
+                className={`px-5 py-2 text-[11px] font-bold transition-all whitespace-nowrap border-l-[1.5px] ${currentTurn === "human"
+                  ? "bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 border-gray-900"
+                  : "bg-white text-gray-300 cursor-not-allowed border-[#e0e0e0]"
+                  }`}
+              >
+                {isScanning ? "SCANNING..." : "SCAN BOARD"}
+              </button>
+              <button
+                onClick={handleEndTurnClick}
+                disabled={currentTurn !== "human" || isScanning}
+                className={`px-5 py-2 text-[11px] font-bold transition-all whitespace-nowrap border-l-[1.5px] ${currentTurn === "human"
+                  ? "bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-950 border-gray-900"
+                  : "bg-white text-gray-400 cursor-not-allowed border-[#e0e0e0]"
                   }`}
               >
                 {currentTurn === "human" ? "END TURN" : "AI THINKING"}
               </button>
             </div>
-            {pendingTiles.length > 0 && (
-              <span className="text-[10px] text-gray-500 mt-2 absolute -bottom-5 whitespace-nowrap">
-                +{calculateTurnPoints(pendingTiles, board)} pending
+            {(pendingTiles.length > 0 || isScanning) && (
+              <span className="text-[10px] text-gray-500 mt-2 absolute -bottom-5 whitespace-nowrap font-medium">
+                {isScanning ? "Waiting for physical board..." : `+${calculateTurnPoints(pendingTiles, board)} pending`}
               </span>
             )}
           </div>
