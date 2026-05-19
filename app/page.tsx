@@ -95,7 +95,8 @@ export default function ScrabbleSolver() {
     allProcessed: { row: number, col: number, letter: string, isBlank: boolean }[];
   } | null>(null);
 
-  const ws = useRef<WebSocket | null>(null);
+  const backendWS = useRef<WebSocket | null>(null);
+  const robotResponseResolve = useRef<((value: string) => void) | null>(null);
   const boardRef = useRef(board);
 
   useEffect(() => {
@@ -230,12 +231,23 @@ export default function ScrabbleSolver() {
 
   useEffect(() => {
     const connectWs = () => {
-      const socket = new WebSocket("ws://localhost:8765");
-      socket.onopen = () => {
-        console.log("Connected to WS");
+      const backendSocket = new WebSocket("ws://localhost:8765");
+
+      backendSocket.onopen = () => {
+        console.log("Connected to backend WS");
       };
-      socket.onmessage = (event) => {
+
+      backendSocket.onmessage = (event) => {
         const data = JSON.parse(event.data);
+
+        // Robot command response
+        if (data.type === "robot" && robotResponseResolve.current) {
+          robotResponseResolve.current(data.response);
+          robotResponseResolve.current = null;
+          return;
+        }
+
+        // Scan results or error
         if (data.error) {
           showAlert(data.error, "error");
           setIsScanning(false);
@@ -243,14 +255,36 @@ export default function ScrabbleSolver() {
         }
         handleScanResultsRef.current(data);
       };
-      socket.onclose = () => {
+
+      backendSocket.onclose = () => {
         setTimeout(connectWs, 3000);
       };
-      ws.current = socket;
+
+      backendWS.current = backendSocket;
     };
     connectWs();
-    return () => ws.current?.close();
+    return () => {
+      backendWS.current?.close();
+    };
   }, [showAlert]);
+
+  const sendRobotCommand = useCallback((command: string): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      if (!backendWS.current || backendWS.current.readyState !== WebSocket.OPEN) {
+        resolve("ERROR:NOT_CONNECTED");
+        return;
+      }
+      robotResponseResolve.current = resolve;
+      backendWS.current.send(command);
+      // Timeout after 35 seconds
+      setTimeout(() => {
+        if (robotResponseResolve.current === resolve) {
+          robotResponseResolve.current = null;
+          resolve("ERROR:TIMEOUT");
+        }
+      }, 35000);
+    });
+  }, []);
 
   const handleBlankSubmit = (letter: string) => {
     const upper = letter.toUpperCase();
@@ -389,7 +423,7 @@ export default function ScrabbleSolver() {
   };
 
   const handleScanBoardClick = () => {
-    if (ws.current && ws.current.readyState === WebSocket.OPEN) {
+    if (backendWS.current && backendWS.current.readyState === WebSocket.OPEN) {
       setBoard(prev => {
         const next = prev.map(r => [...r]);
         pendingTiles.forEach(pt => {
@@ -399,7 +433,7 @@ export default function ScrabbleSolver() {
       });
       setPendingTiles([]);
       setIsScanning(true);
-      ws.current.send("scan_board");
+      backendWS.current.send("scan_board");
     } else {
       showAlert("WebSocket not connected!", "error");
     }
@@ -488,7 +522,7 @@ export default function ScrabbleSolver() {
 
         for (const cell of bestMove.cells) {
           if (cell.isEmpty) {
-            const letter = cell.tile?.character.toUpperCase() ?? "";
+            const letter = cell.tile?.character.toLocaleUpperCase('tr-TR') ?? "";
             const isBlank = cell.tile?.isBlank ?? false;
             const points = isBlank ? 0 : (POINTS_MAP[letter] ?? 0);
 
@@ -500,14 +534,19 @@ export default function ScrabbleSolver() {
             const index = availableRackLetters.indexOf(letterToFind);
             if (index !== -1) {
               availableRackLetters[index] = "";
+              await sendRobotCommand(`RACK,${index + 1}`);
             } else {
               const fallbackIndex = availableRackLetters.indexOf(letter);
               if (fallbackIndex !== -1) {
                 availableRackLetters[fallbackIndex] = "";
+                await sendRobotCommand(`RACK,${fallbackIndex + 1}`);
               }
             }
+            await sendRobotCommand(`BOARD,${cell.x + 1}, ${cell.y + 1}`);
           }
         }
+
+        await sendRobotCommand("HOME");
         setRackLetters(availableRackLetters);
         endTurn(aiPlacedTiles, bestMove.points);
       } else {
@@ -517,7 +556,7 @@ export default function ScrabbleSolver() {
     if (currentTurn === "ai") {
       solve();
     }
-  }, [currentTurn, skipTurn]);
+  }, [currentTurn, skipTurn, sendRobotCommand]);
 
   if (typeof window !== "undefined") {
     const w = window as any;
