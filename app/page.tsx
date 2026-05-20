@@ -567,6 +567,7 @@ export default function ScrabbleSolver() {
     w.loadBoardJson = loadBoardJson;
     w.endTurn = endTurn;
     w.skipTurn = skipTurn;
+    w.sendRobotCommand = sendRobotCommand;
   }
 
   const humanTiles: { letter: string; pos: string; pts: number }[] = [];
